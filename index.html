@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BIG HOUSE</title>
+<style>
+:root{--bg:#faf6f0;--card:#fff;--ink:#231b33;--soft:#6d6580;--line:#e8e0d6;--a:#534ab7;--sun:#ffc23d}
+@media(prefers-color-scheme:dark){:root{--bg:#171222;--card:#221b31;--ink:#f2eefa;--soft:#aaa1bd;--line:#372e4b}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,sans-serif}
+.app{max-width:560px;margin:auto;height:100vh;height:100dvh;display:flex;flex-direction:column}
+header{padding:14px 16px;background:#3c3489;color:#fff;font-size:22px;font-weight:900}header span{color:var(--sun)}
+main{flex:1;overflow:auto;padding:14px}
+button,input,textarea{font:inherit;color:inherit}
+button{border:0;border-radius:12px;padding:10px 14px;background:var(--a);color:#fff;font-weight:600}
+input,textarea{width:100%;min-width:0;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--card)}
+form{display:grid;gap:8px;margin-bottom:16px}h2{font-size:18px;margin:8px 0}
+.sec{background:none;color:var(--a);border:1px solid var(--line)}
+.msg{width:fit-content;max-width:82%;margin:0 0 10px;padding:8px 12px;border-radius:14px;background:var(--card);border:1px solid var(--line);overflow-wrap:anywhere;white-space:pre-wrap}
+.msg b{display:block;font-size:13px;color:var(--a)}.yo{margin-left:auto;background:var(--a);color:#fff}.yo b{color:var(--sun)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:10px;overflow-wrap:anywhere}
+.row{display:flex;gap:12px;align-items:center;width:100%;text-align:left;background:var(--card);color:var(--ink);border:1px solid var(--line);margin-bottom:8px}
+.av{width:44px;height:44px;border-radius:50%;background:#cecbf6;color:#26215c;display:flex;align-items:center;justify-content:center;overflow:hidden;flex:none}
+.av.big{width:110px;height:110px;font-size:36px;margin:auto}.av img{width:100%;height:100%;object-fit:cover}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0}.grid img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:10px}
+.center{text-align:center}
+#chat{display:flex;gap:8px;margin:0;padding:8px 12px}
+nav{display:grid;grid-template-columns:repeat(4,1fr);border-top:1px solid var(--line);background:var(--card)}
+nav button{background:none;color:var(--soft);border-radius:0;padding:14px 2px;font-size:14px}
+nav button[aria-current=true]{color:var(--a);box-shadow:inset 0 3px var(--a)}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div class="app">
+<header>BIG <span>HOUSE</span></header>
+<main id="main">Cargando…</main>
+<form id="chat" hidden><input id="txt" placeholder="Escribe un mensaje" maxlength="1000" autocomplete="off"><button>Enviar</button></form>
+<nav id="nav" hidden><button data-t="sala">Sala</button><button data-t="gente">Integrantes</button><button data-t="eventos">Eventos</button><button data-t="perfil">Mi perfil</button></nav>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
+<script>
+const db = supabase.createClient("https://kqshjcjakceykevuilor.supabase.co","sb_publishable_VzyMN67QGuey8cSD1Ht-9w_jMkg6r84");
+const $ = id => document.getElementById(id);
+const main = $("main");
+let yo = null, gente = {}, tab = "sala", con = null, turno = 0, canal = null;
+
+function el(tag, cls, text){ const e=document.createElement(tag); if(cls)e.className=cls; if(text!=null)e.textContent=text; return e; }
+function boton(text, fn, cls){ const b=el("button",cls,text); b.type="button"; b.onclick=fn; return b; }
+function campo(form, ph, type){ const i=el(type==="textarea"?"textarea":"input"); if(type!=="textarea")i.type=type; i.placeholder=ph; i.setAttribute("aria-label",ph); form.append(i); return i; }
+function ok(r){ if(r.error){ alert("Error: "+r.error.message); throw r.error; } return r.data; }
+async function url(path){ const r=await db.storage.from("fotos").createSignedUrl(path,3600); return r.data?.signedUrl; }
+function avatar(p, big){
+  const a=el("div","av"+(big?" big":""),(p?.usuario||"?")[0].toUpperCase());
+  if(p?.foto) url(p.foto).then(u=>{ if(u){ const i=el("img"); i.src=u; i.alt=""; a.replaceChildren(i); } });
+  return a;
+}
+
+function pantallaAcceso(){
+  $("nav").hidden=$("chat").hidden=true;
+  const f=el("form");
+  const usuario=campo(f,"Tu nombre de usuario (solo para registrarte)","text");
+  const correo=campo(f,"Correo","email");
+  const clave=campo(f,"Contraseña (mínimo 8 caracteres)","password");
+  usuario.maxLength=30; correo.required=clave.required=true;
+  f.append(el("button",null,"Entrar"));
+  f.onsubmit=async e=>{ e.preventDefault();
+    ok(await db.auth.signInWithPassword({email:correo.value,password:clave.value})); iniciar(); };
+  f.append(boton("Crear cuenta nueva",async()=>{
+    if(!usuario.value.trim()) return alert("Escribe tu nombre de usuario");
+    if(!correo.value || clave.value.length<8) return alert("Escribe tu correo y una contraseña de 8 caracteres o más");
+    ok(await db.auth.signUp({email:correo.value,password:clave.value,options:{data:{usuario:usuario.value.trim().slice(0,30)}}}));
+    iniciar();
+  },"sec"));
+  main.replaceChildren(el("h2",null,"Entra a tu casa"),f);
+}
+
+async function iniciar(){
+  const {data:{session}} = await db.auth.getSession();
+  if(!session) return pantallaAcceso();
+  yo = ok(await db.from("perfiles").select("*").eq("id",session.user.id).single());
+  if(!yo.aprobado){
+    $("nav").hidden=$("chat").hidden=true;
+    main.replaceChildren(el("h2",null,"Cuenta pendiente"),el("p",null,"El administrador debe aprobarte para entrar."),
+      boton("Revisar de nuevo",iniciar), boton("Salir",salir,"sec"));
+    return;
+  }
+  $("nav").hidden=false;
+  if(!canal){
+    canal=db.channel("chats")
+      .on("postgres_changes",{event:"INSERT",schema:"public",table:"sala"},()=>{ if(tab==="sala")ver(); })
+      .on("postgres_changes",{event:"INSERT",schema:"public",table:"privados"},()=>{ if(con)ver(); })
+      .subscribe();
+  }
+  ver();
+}
+async function salir(){ await db.auth.signOut(); location.reload(); }
+
+async function ver(){
+  const n=++turno;
+  const lista=ok(await db.from("perfiles").select("*").eq("aprobado",true).order("usuario"));
+  gente=Object.fromEntries(lista.map(p=>[p.id,p]));
+  yo=gente[yo.id]||yo;
+  const nodos=[];
+  if(tab==="sala" || con){
+    let q=db.from(con?"privados":"sala").select("*").order("id",{ascending:false}).limit(100);
+    if(con) q=q.or(`and(de.eq.${yo.id},para.eq.${con}),and(de.eq.${con},para.eq.${yo.id})`);
+    const ms=ok(await q).reverse();
+    nodos.push(con ? boton("← "+(gente[con]?.usuario||""),()=>{con=null;ver();},"sec") : el("h2",null,"Sala pública"));
+    ms.forEach(m=>{ const a=con?m.de:m.autor; const d=el("div","msg"+(a===yo.id?" yo":""));
+      d.append(el("b",null,gente[a]?.usuario||"Integrante"),m.texto); nodos.push(d); });
+  } else if(tab==="gente"){
+    nodos.push(el("h2",null,"Integrantes"));
+    lista.forEach(p=>{ const b=boton("",()=>perfil(p.id),"row"); b.append(avatar(p),el("span",null,p.usuario)); nodos.push(b); });
+  } else if(tab==="eventos"){
+    const evs=ok(await db.from("eventos").select("*, asistencias(usuario_id)").order("fecha"));
+    const f=el("form");
+    const nombre=campo(f,"Nombre del evento","text"), fecha=campo(f,"Fecha y hora","datetime-local"), lugar=campo(f,"Lugar","text");
+    nombre.required=fecha.required=lugar.required=true;
+    f.append(el("button",null,"Crear evento"));
+    f.onsubmit=async e=>{ e.preventDefault();
+      ok(await db.from("eventos").insert({nombre:nombre.value,fecha:new Date(fecha.value).toISOString(),lugar:lugar.value})); ver(); };
+    nodos.push(el("h2",null,"Crear evento"),f,el("h2",null,"Eventos"));
+    evs.forEach(x=>{ const c=el("div","card"); const voy=x.asistencias.some(a=>a.usuario_id===yo.id);
+      c.append(el("strong",null,x.nombre),
+        el("p",null,new Date(x.fecha).toLocaleString("es",{dateStyle:"medium",timeStyle:"short"})+" · "+x.lugar+" · "+x.asistencias.length+" van"),
+        boton(voy?"✓ Vas (tocar para cancelar)":"Voy",async()=>{
+          const t=db.from("asistencias");
+          ok(voy ? await t.delete().eq("evento_id",x.id).eq("usuario_id",yo.id) : await t.insert({evento_id:x.id})); ver(); }));
+      nodos.push(c); });
+  } else return perfil(yo.id);
+  if(n!==turno) return;
+  marcar();
+  main.replaceChildren(...nodos);
+  if(tab==="sala"||con) main.scrollTop=main.scrollHeight;
+}
+
+function marcar(){
+  $("chat").hidden=!(tab==="sala"||con);
+  document.querySelectorAll("nav button").forEach(b=>b.setAttribute("aria-current",b.dataset.t===tab));
+}
+
+async function subir(file, prefijo){
+  const img=new Image(); img.src=URL.createObjectURL(file); await img.decode();
+  const k=Math.min(1,1200/Math.max(img.width,img.height));
+  const c=el("canvas"); c.width=img.width*k; c.height=img.height*k;
+  c.getContext("2d").drawImage(img,0,0,c.width,c.height);
+  const blob=await new Promise(r=>c.toBlob(r,"image/jpeg",0.8));
+  const path=`${yo.id}/${prefijo}-${Date.now()}.jpg`;
+  ok(await db.storage.from("fotos").upload(path,blob,{contentType:"image/jpeg"}));
+  return path;
+}
+function elegirFoto(texto, fn){
+  const l=el("label","card center",texto); l.style.display="block";
+  const i=el("input"); i.type="file"; i.accept="image/*"; i.hidden=true;
+  i.onchange=async()=>{ if(!i.files[0])return; l.firstChild.textContent="Subiendo…";
+    try{ await fn(i.files[0]); }catch(e){ alert("No se pudo subir la foto"); l.firstChild.textContent=texto; } };
+  l.append(i); return l;
+}
+
+async function perfil(id){
+  const n=++turno, p=gente[id]||yo, mio=id===yo.id;
+  const fotos=ok(await db.storage.from("fotos").list(id,{limit:100,search:"g-"}));
+  if(n!==turno) return;
+  marcar();
+  const top=el("div","center"); top.append(avatar(p,true),el("h2",null,p.usuario),el("p",null,p.bio||""));
+  const g=el("div","grid");
+  fotos.forEach(x=>{ const path=id+"/"+x.name, d=el("div"), i=el("img"); i.alt="Foto de "+p.usuario;
+    url(path).then(u=>i.src=u); d.append(i);
+    if(mio) d.append(boton("Borrar",async()=>{ if(confirm("¿Borrar esta foto?")){ ok(await db.storage.from("fotos").remove([path])); perfil(id); } },"sec"));
+    g.append(d); });
+  const nodos=[top];
+  if(mio){
+    const f=el("form"); const bio=campo(f,"Sobre ti","textarea"); bio.value=p.bio||""; bio.maxLength=300;
+    f.append(el("button",null,"Guardar"));
+    f.onsubmit=async e=>{ e.preventDefault(); ok(await db.from("perfiles").update({bio:bio.value}).eq("id",yo.id)); alert("Guardado"); ver(); };
+    nodos.push(f,
+      elegirFoto("Cambiar foto de perfil",async file=>{ ok(await db.from("perfiles").update({foto:await subir(file,"a")}).eq("id",yo.id)); ver(); }),
+      elegirFoto("Añadir foto a mi galería",async file=>{ await subir(file,"g"); perfil(id); }),
+      g, boton("Cerrar sesión",salir,"sec"));
+  } else {
+    nodos.push(boton("Enviar mensaje privado",()=>{con=id;ver();}), g);
+  }
+  main.replaceChildren(...nodos);
+}
+
+document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{ tab=b.dataset.t; con=null; marcar(); ver(); });
+$("chat").onsubmit=async e=>{ e.preventDefault(); const t=$("txt").value.trim(); if(!t)return;
+  $("txt").value="";
+  const r=con ? await db.from("privados").insert({para:con,texto:t}) : await db.from("sala").insert({texto:t});
+  if(r.error) $("txt").value=t;
+  ok(r); ver(); };
+iniciar();
+</script>
+</body>
+</html>
